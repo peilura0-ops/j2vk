@@ -1,3 +1,4 @@
+
 package ru.curoviyxru.j2vk.platform;
 
 import java.io.ByteArrayOutputStream;
@@ -10,7 +11,7 @@ import ru.curoviyxru.j2vk.VKConstants;
 import ru.curoviyxru.j2vk.api.requests.VKRequest;
 
 /**
- *
+ * HTTP client for Java ME / MIDP 2.0.
  * @author curoviyxru
  */
 public class HTTPMEClient implements IHTTPClient {
@@ -21,65 +22,140 @@ public class HTTPMEClient implements IHTTPClient {
         if (inputStream == null) {
             return null;
         }
+
         ByteArrayOutputStream result = new ByteArrayOutputStream();
         byte[] buffer = new byte[1024];
         int length;
-        while ((length = inputStream.read(buffer)) != -1) {
-            result.write(buffer, 0, length);
+
+        try {
+            while ((length = inputStream.read(buffer)) != -1) {
+                result.write(buffer, 0, length);
+            }
+            return result.toByteArray();
+        } finally {
+            try {
+                inputStream.close();
+            } catch (Exception ignored) {
+            }
+            try {
+                result.close();
+            } catch (Exception ignored) {
+            }
         }
-        inputStream.close();
-        byte[] bb = result.toByteArray();
-        result.close();
-        return bb;
     }
 
     public String getURLString(String request) {
         try {
-            return new String(getURL(request), Charset.current);
+            byte[] data = getURL(request);
+
+            if (data == null) {
+                return null;
+            }
+
+            return new String(data, Charset.current);
         } catch (Exception e) {
             VKConstants.debug(0, e);
+            return null;
         }
-
-        return null;
     }
-    
-    public Object openHttpConnection(String url, boolean checkForRedir) throws Exception {
+
+    public Object openHttpConnection(String url, boolean checkForRedir)
+            throws Exception {
         return openHttpConnection(url, checkForRedir, false);
     }
 
-    public Object openHttpConnection(String url, boolean checkForRedir, boolean ignorePost) throws Exception {
-            if (VKConstants.apiUrl().startsWith("http:") && url.startsWith("https:")) {
-                url = "http" + url.substring(5);
-            }
-            VKConstants.debug(0, "[OHC]: " + url);
-            HttpConnection rawConnection = (HttpConnection) Connector.open(VKConstants.proxyUrl != null && !url.startsWith("http:") ? VKConstants.proxyUrl : url);
-            if (VKConstants.proxyUrl != null && !url.startsWith("http:")) {
+    public Object openHttpConnection(String url, boolean checkForRedir,
+            boolean ignorePost) throws Exception {
+
+        if (VKConstants.apiUrl().startsWith("http:")
+                && url.startsWith("https:")) {
+            url = "http" + url.substring(5);
+        }
+
+        VKConstants.debug(0, "[OHC]: " + url);
+
+        String connectionUrl =
+                VKConstants.proxyUrl != null && !url.startsWith("http:")
+                ? VKConstants.proxyUrl : url;
+
+        HttpConnection rawConnection =
+                (HttpConnection) Connector.open(
+                        connectionUrl,
+                        Connector.READ_WRITE,
+                        true
+                );
+
+        try {
+            if (VKConstants.proxyUrl != null
+                    && !url.startsWith("http:")) {
                 rawConnection.setRequestMethod("POST");
             }
-            rawConnection.setRequestProperty("User-Agent", VKConstants.api_useragent);
-            if (VKConstants.proxyUrl != null && !url.startsWith("http:") && !ignorePost) {
-                String boundary = System.currentTimeMillis() + "" + System.currentTimeMillis();
-                byte[] boundaryBytes = ("--" + boundary + "\r\n").getBytes(Charset.current);
-                byte[] finishBoundaryBytes = ("--" + boundary + "--").getBytes(Charset.current);
-                
-                rawConnection.setRequestProperty("Content-Type", "multipart/form-data; charset=UTF-8; boundary=" + boundary);
+
+            rawConnection.setRequestProperty(
+                    "User-Agent",
+                    VKConstants.api_useragent
+            );
+
+            if (VKConstants.proxyUrl != null
+                    && !url.startsWith("http:")
+                    && !ignorePost) {
+
+                String boundary =
+                        System.currentTimeMillis() + ""
+                        + System.currentTimeMillis();
+
+                byte[] boundaryBytes =
+                        ("--" + boundary + "\r\n")
+                        .getBytes(Charset.current);
+
+                byte[] finishBoundaryBytes =
+                        ("--" + boundary + "--")
+                        .getBytes(Charset.current);
+
+                rawConnection.setRequestProperty(
+                        "Content-Type",
+                        "multipart/form-data; charset=UTF-8; boundary="
+                        + boundary
+                );
+
                 OutputStream out = rawConnection.openOutputStream();
-                
-                out.write(boundaryBytes);
-                sendField(out, "proxy_link", url);
-                out.write(finishBoundaryBytes);
-                out.close();
+
+                try {
+                    out.write(boundaryBytes);
+                    sendField(out, "proxy_link", url);
+                    out.write(finishBoundaryBytes);
+                    out.flush();
+                } finally {
+                    try {
+                        out.close();
+                    } catch (Exception ignored) {
+                    }
+                }
             }
 
             if (checkForRedir) {
-                String refLink = rawConnection.getHeaderField("Location");
+                String refLink =
+                        rawConnection.getHeaderField("Location");
+
                 if (refLink != null) {
                     rawConnection.close();
-                    return openHttpConnection(refLink, checkForRedir, ignorePost);
+                    return openHttpConnection(
+                            refLink,
+                            checkForRedir,
+                            ignorePost
+                    );
                 }
             }
 
             return rawConnection;
+
+        } catch (Exception e) {
+            try {
+                rawConnection.close();
+            } catch (Exception ignored) {
+            }
+            throw e;
+        }
     }
 
     public String makeResponse(VKRequest request) {
@@ -94,66 +170,100 @@ public class HTTPMEClient implements IHTTPClient {
         String raw = getURLString(str);
 
         VKConstants.debug(0, "[RES]: " + raw);
+
         return raw;
     }
 
     public String urlEncode(String s) {
-		if(s == null) {
-			return null;
-		}
-		StringBuffer sb = new StringBuffer();
-		char[] chars = s.toCharArray();
-		for (int i = 0; i < chars.length; i++) {
-			int c = chars[i];
-			if (65 <= c && c <= 90) {
-				sb.append((char) c);
-			} else if (97 <= c && c <= 122) {
-				sb.append((char) c);
-			} else if (48 <= c && c <= 57) {
-				sb.append((char) c);
-			} else if (c == ' ') {
-				sb.append("%20");
-			} else if (c == 45 || c == 95 || c == 46 || c == 33 || c == 126 || c == 42 || c == 39 || c == 40
-					|| c == 41) {
-				sb.append((char) c);
-			} else if (c <= 127) {
-				sb.append(hex(c));
-			} else if (c <= 2047) {
-				sb.append(hex(0xC0 | c >> 6));
-				sb.append(hex(0x80 | c & 0x3F));
-			} else {
-				sb.append(hex(0xE0 | c >> 12));
-				sb.append(hex(0x80 | c >> 6 & 0x3F));
-				sb.append(hex(0x80 | c & 0x3F));
-			}
-		}
-		return sb.toString();
-	}
-
-	private static String hex(int i) {
-		String s = Integer.toHexString(i);
-		return "%" + (s.length() < 2 ? "0" : "") + s;
-	}
-
-    public byte[] getURL(String request) {
-        try {
-            HttpConnection conn = (HttpConnection) openHttpConnection(request, true);
-            InputStream i = conn.openInputStream();
-            byte[] buf = readStream(i);
-            conn.close();
-            return buf;
-        } catch (Exception ex) {
-            //#ifdef DEBUG_MODE
-//#                 ex.printStackTrace();
-            //#endif
+        if (s == null) {
+            return null;
         }
 
-        return null;
+        StringBuffer sb = new StringBuffer();
+        char[] chars = s.toCharArray();
+
+        for (int i = 0; i < chars.length; i++) {
+            int c = chars[i];
+
+            if ((65 <= c && c <= 90)
+                    || (97 <= c && c <= 122)
+                    || (48 <= c && c <= 57)) {
+                sb.append((char) c);
+            } else if (c == ' ') {
+                sb.append("%20");
+            } else if (c == 45 || c == 95 || c == 46
+                    || c == 33 || c == 126 || c == 42
+                    || c == 39 || c == 40 || c == 41) {
+                sb.append((char) c);
+            } else if (c <= 127) {
+                sb.append(hex(c));
+            } else if (c <= 2047) {
+                sb.append(hex(0xC0 | (c >> 6)));
+                sb.append(hex(0x80 | (c & 0x3F)));
+            } else {
+                sb.append(hex(0xE0 | (c >> 12)));
+                sb.append(hex(0x80 | ((c >> 6) & 0x3F)));
+                sb.append(hex(0x80 | (c & 0x3F)));
+            }
+        }
+
+        return sb.toString();
     }
 
-    public String uploadFile(String desturl, String field, String fileName, long fileLength, InputStream stream, ProgressProvider pp) throws Exception {
+    private static String hex(int i) {
+        String s = Integer.toHexString(i);
+        return "%" + (s.length() < 2 ? "0" : "") + s;
+    }
+
+    public byte[] getURL(String request) {
+        HttpConnection conn = null;
+        InputStream input = null;
+
         try {
-            String s = _uploadFile(desturl, field, fileName, fileLength, stream, pp);
+            conn = (HttpConnection) openHttpConnection(request, true);
+            input = conn.openInputStream();
+
+            return readStream(input);
+
+        } catch (Exception ex) {
+            VKConstants.debug(0, ex);
+            return null;
+
+        } finally {
+            if (input != null) {
+                try {
+                    input.close();
+                } catch (Exception ignored) {
+                }
+            }
+
+            if (conn != null) {
+                try {
+                    conn.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    public String uploadFile(
+            String desturl,
+            String field,
+            String fileName,
+            long fileLength,
+            InputStream stream,
+            ProgressProvider pp) throws Exception {
+
+        try {
+            String s = _uploadFile(
+                    desturl,
+                    field,
+                    fileName,
+                    fileLength,
+                    stream,
+                    pp
+            );
+
             if (pp != null) {
                 if (s != null) {
                     pp.successful();
@@ -161,7 +271,9 @@ public class HTTPMEClient implements IHTTPClient {
                     pp.failed("Upload failed.");
                 }
             }
+
             return s;
+
         } catch (Exception e) {
             if (pp != null) {
                 pp.failed(e.toString());
@@ -169,77 +281,173 @@ public class HTTPMEClient implements IHTTPClient {
             throw e;
         }
     }
-    
-    public void sendFile(OutputStream out, String name, InputStream in, String fileName, long fileLength, ProgressProvider pp) throws Exception  {
+
+    public void sendFile(
+            OutputStream out,
+            String name,
+            InputStream in,
+            String fileName,
+            long fileLength,
+            ProgressProvider pp) throws Exception {
+
         fileLength = Math.max(fileLength, in.available());
-        
-        String o = "Content-Disposition: form-data; name=\"" + urlEncode(name)
-                 + "\"; filename=\"" + urlEncode(fileName) + "\"\r\n\r\n";
+
+        String o =
+                "Content-Disposition: form-data; name=\""
+                + urlEncode(name)
+                + "\"; filename=\""
+                + urlEncode(fileName)
+                + "\"\r\n\r\n";
+
         out.write(o.getBytes(Charset.current));
+
         byte[] buffer = new byte[2048];
         long readed = 0;
-        for (int n = 0; n >= 0; n = in.read(buffer)) {
+        int n;
+
+        while ((n = in.read(buffer)) != -1) {
             readed += n;
             out.write(buffer, 0, n);
-            
+
             if (useFlush) {
                 out.flush();
             }
-            if (pp != null) {
-                pp.setProgress(Math.max(0, (readed * 100 / fileLength) - 1));
+
+            if (pp != null && fileLength > 0) {
+                pp.setProgress(
+                        (int) Math.max(
+                                0,
+                                (readed * 100 / fileLength) - 1
+                        )
+                );
             }
         }
+
         out.write("\r\n".getBytes(Charset.current));
     }
-    
-    public void sendField(OutputStream out, String name, String field) throws Exception {
-        String o = "Content-Disposition: form-data; name=\"" 
-             + urlEncode(name) + "\"\r\n\r\n";
+
+    public void sendField(
+            OutputStream out,
+            String name,
+            String field) throws Exception {
+
+        String o =
+                "Content-Disposition: form-data; name=\""
+                + urlEncode(name)
+                + "\"\r\n\r\n";
+
         out.write(o.getBytes(Charset.current));
         out.write(field.getBytes(Charset.current));
         out.write("\r\n".getBytes(Charset.current));
     }
 
-    private String _uploadFile(String desturl, String field, String fileName, long fileLength, InputStream stream, ProgressProvider pp) throws Exception {
+    private String _uploadFile(
+            String desturl,
+            String field,
+            String fileName,
+            long fileLength,
+            InputStream stream,
+            ProgressProvider pp) throws Exception {
+
         VKConstants.debug(0, "[UPL]: " + desturl);
 
-        String boundary = System.currentTimeMillis() + "" + System.currentTimeMillis();
-        byte[] boundaryBytes = ("--" + boundary + "\r\n").getBytes(Charset.current);
-        byte[] finishBoundaryBytes = ("--" + boundary + "--").getBytes(Charset.current);
-        
-        HttpConnection rawConnection = (HttpConnection) openHttpConnection(desturl, false, true);
-        if (VKConstants.proxyUrl == null || desturl.startsWith("http:")) rawConnection.setRequestMethod("POST");
-        rawConnection.setRequestProperty("Content-Type", "multipart/form-data; charset=UTF-8; boundary=" + boundary);
+        String boundary =
+                System.currentTimeMillis() + ""
+                + System.currentTimeMillis();
 
-        OutputStream out = rawConnection.openOutputStream();
-        
-        out.write(boundaryBytes);
-        
-        if (VKConstants.proxyUrl != null && !desturl.startsWith("http:")) sendField(out, "proxy_link", desturl);
-        
-        out.write(boundaryBytes);
-        
-        sendFile(out, field, stream, fileName, fileLength, pp);
-        
-        out.write(finishBoundaryBytes);
+        byte[] boundaryBytes =
+                ("--" + boundary + "\r\n")
+                .getBytes(Charset.current);
 
-        out.close();
+        byte[] finishBoundaryBytes =
+                ("--" + boundary + "--")
+                .getBytes(Charset.current);
 
-        InputStream in = rawConnection.openInputStream();
-        String str = new String(readStream(in), Charset.current);
+        HttpConnection rawConnection =
+                (HttpConnection) openHttpConnection(
+                        desturl,
+                        false,
+                        true
+                );
 
-        rawConnection.close();
+        try {
+            if (VKConstants.proxyUrl == null
+                    || desturl.startsWith("http:")) {
+                rawConnection.setRequestMethod("POST");
+            }
 
-        if (pp != null) {
-            pp.setProgress(100);
+            rawConnection.setRequestProperty(
+                    "Content-Type",
+                    "multipart/form-data; charset=UTF-8; boundary="
+                    + boundary
+            );
+
+            OutputStream out = rawConnection.openOutputStream();
+
+            try {
+                out.write(boundaryBytes);
+
+                if (VKConstants.proxyUrl != null
+                        && !desturl.startsWith("http:")) {
+                    sendField(out, "proxy_link", desturl);
+                }
+
+                out.write(boundaryBytes);
+
+                sendFile(
+                        out,
+                        field,
+                        stream,
+                        fileName,
+                        fileLength,
+                        pp
+                );
+
+                out.write(finishBoundaryBytes);
+                out.flush();
+
+            } finally {
+                try {
+                    out.close();
+                } catch (Exception ignored) {
+                }
+            }
+
+            InputStream in = rawConnection.openInputStream();
+
+            String str = new String(
+                    readStream(in),
+                    Charset.current
+            );
+
+            if (pp != null) {
+                pp.setProgress(100);
+            }
+
+            return str;
+
+        } finally {
+            try {
+                stream.close();
+            } catch (Exception ignored) {
+            }
+
+            try {
+                rawConnection.close();
+            } catch (Exception ignored) {
+            }
         }
-
-        return str;
     }
 
-    public long downloadFile(String url, OutputStream s, ProgressProvider pp, int check) throws Exception {
+    public long downloadFile(
+            String url,
+            OutputStream s,
+            ProgressProvider pp,
+            int check) throws Exception {
+
         try {
             long l = _downloadFile(url, s, pp, check);
+
             if (pp != null) {
                 if (l != 0) {
                     pp.successful();
@@ -247,7 +455,9 @@ public class HTTPMEClient implements IHTTPClient {
                     pp.failed("File corrupted.");
                 }
             }
+
             return l;
+
         } catch (Exception e) {
             if (pp != null) {
                 pp.failed(e.toString());
@@ -256,39 +466,63 @@ public class HTTPMEClient implements IHTTPClient {
         }
     }
 
-    private long _downloadFile(String url, OutputStream oS, ProgressProvider pp, int check) throws Exception {
-        HttpConnection rawConnection = (HttpConnection) openHttpConnection(url, true);
-        InputStream is = rawConnection.openInputStream();
-        long avaliable = rawConnection.getLength();
+    private long _downloadFile(
+            String url,
+            OutputStream oS,
+            ProgressProvider pp,
+            int check) throws Exception {
 
-        /* if (conn.availableSize() < avaliable) {
-         is.close();
-         rawConnection.close();
-         throw new Exception("Not enough space");
-         } */
+        HttpConnection rawConnection =
+                (HttpConnection) openHttpConnection(url, true);
 
-        byte[] buffer = new byte[1024 * 16];
-        int length;
+        InputStream is = null;
         long readed = 0;
-        while ((length = is.read(buffer)) != -1) {
-            readed += length;
-            oS.write(buffer, 0, length);
+
+        try {
+            is = rawConnection.openInputStream();
+            long available = rawConnection.getLength();
+
+            byte[] buffer = new byte[1024 * 16];
+            int length;
+
+            while ((length = is.read(buffer)) != -1) {
+                readed += length;
+                oS.write(buffer, 0, length);
+                oS.flush();
+
+                if (pp != null && available > 0) {
+                    pp.setProgress(
+                            (int) (readed * 100 / available)
+                    );
+                }
+            }
+
             oS.flush();
 
             if (pp != null) {
-                pp.setProgress(readed * 100 / avaliable);
+                pp.setProgress(100);
+            }
+
+            return available > 0 ? available : readed;
+
+        } finally {
+            if (is != null) {
+                try {
+                    is.close();
+                } catch (Exception ignored) {
+                }
+            }
+
+            try {
+                rawConnection.close();
+            } catch (Exception ignored) {
+            }
+
+            try {
+                oS.close();
+            } catch (Exception ignored) {
             }
         }
-
-        is.close();
-        rawConnection.close();
-
-        oS.close();
-
-        if (pp != null) {
-            pp.setProgress(100);
-        }
-        return avaliable;
     }
 
     public String makeResponseUnsafe(VKRequest request) throws Exception {
@@ -299,23 +533,53 @@ public class HTTPMEClient implements IHTTPClient {
         String url = request.toString();
 
         VKConstants.debug(0, "[REQ]: " + url);
-        HttpConnection rawConnection = (HttpConnection) openHttpConnection(url, true);
-        if (rawConnection == null) throw new Exception("Can't connect to destination.");
-        InputStream stream = rawConnection.openInputStream();
 
-        ByteArrayOutputStream result = new ByteArrayOutputStream();
-        byte[] buffer = new byte[1024];
-        int length;
-        while ((length = stream.read(buffer)) != -1) {
-            result.write(buffer, 0, length);
+        HttpConnection rawConnection =
+                (HttpConnection) openHttpConnection(url, true);
+
+        if (rawConnection == null) {
+            throw new Exception("Can't connect to destination.");
         }
-        stream.close();
-        byte[] bb = result.toByteArray();
-        result.close();
-        rawConnection.close();
-        String raw = new String(bb, Charset.current);
 
-        VKConstants.debug(0, "[RES]: " + raw);
-        return raw;
+        InputStream stream = null;
+        ByteArrayOutputStream result = new ByteArrayOutputStream();
+
+        try {
+            stream = rawConnection.openInputStream();
+
+            byte[] buffer = new byte[1024];
+            int length;
+
+            while ((length = stream.read(buffer)) != -1) {
+                result.write(buffer, 0, length);
+            }
+
+            String raw = new String(
+                    result.toByteArray(),
+                    Charset.current
+            );
+
+            VKConstants.debug(0, "[RES]: " + raw);
+
+            return raw;
+
+        } finally {
+            if (stream != null) {
+                try {
+                    stream.close();
+                } catch (Exception ignored) {
+                }
+            }
+
+            try {
+                result.close();
+            } catch (Exception ignored) {
+            }
+
+            try {
+                rawConnection.close();
+            } catch (Exception ignored) {
+            }
+        }
     }
 }
